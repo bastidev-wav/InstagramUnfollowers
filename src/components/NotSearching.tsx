@@ -1,18 +1,34 @@
 import React from 'react';
 import { Language, t } from '../utils/i18n';
-import { UserNode } from '../model/user';
+import { CachedScan } from '../utils/whitelist-manager';
 import { CancelRequest } from '../model/cancel-request';
 import { PendingRequestsDropzone } from './PendingRequestsDropzone';
+import { CloseFriendsFallback } from './CloseFriendsFallback';
 
 interface NotSearchingProps {
   onScan?: () => void;
   lang: Language;
-  cachedScan?: { readonly results: readonly UserNode[]; readonly timestamp: number } | null;
+  cachedScan?: CachedScan | null;
   onLoadCached?: () => void;
+  // Instagram did not provide the close friends: ask for them by hand.
+  askForCloseFriends: boolean;
+  onPasteCloseFriends: (text: string) => void;
+  onLoadCloseFriends: (text: string, fileName: string) => void;
+  onScanAllExceptCloseFriends: () => void;
   onLoadRequests?: (requests: readonly CancelRequest[]) => void;
 }
 
-export const NotSearching = ({onScan, lang, cachedScan, onLoadCached, onLoadRequests}: NotSearchingProps) => (
+export const NotSearching = ({
+  onScan,
+  lang,
+  cachedScan,
+  onLoadCached,
+  askForCloseFriends,
+  onPasteCloseFriends,
+  onLoadCloseFriends,
+  onScanAllExceptCloseFriends,
+  onLoadRequests,
+}: NotSearchingProps) => (
   <section className="launch-screen">
     <div className="launch-copy">
       <span className="eyebrow">{t(lang, "localAccountAudit")}</span>
@@ -27,7 +43,15 @@ export const NotSearching = ({onScan, lang, cachedScan, onLoadCached, onLoadRequ
         {cachedScan && cachedScan.results.length > 0 && onLoadCached && (
           <button type="button" className="load-cached-scan" onClick={onLoadCached}>
             ⚡ {t(lang, "loadCachedScan", cachedScan.results.length)}
+            {" · "}{new Date(cachedScan.timestamp).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" } as Intl.DateTimeFormatOptions)}
+            {cachedScan.incomplete && ` · ${t(lang, "cachedScanIncomplete")}`}
           </button>
+        )}
+        <button type="button" className="load-cached-scan" title={t(lang, "cfScanHint")} onClick={onScanAllExceptCloseFriends}>
+          {t(lang, "cfScan")}
+        </button>
+        {askForCloseFriends && (
+          <CloseFriendsFallback lang={lang} onLoadFile={onLoadCloseFriends} onPaste={onPasteCloseFriends} />
         )}
         <PendingRequestsDropzone lang={lang} onLoadRequests={onLoadRequests} />
         <span className="launch-note">{t(lang, "runsInBrowserOnly")}</span>

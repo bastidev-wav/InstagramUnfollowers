@@ -1,24 +1,51 @@
 ﻿import { CancelRequest, CancelStatus } from "../model/cancel-request";
 import { CANCEL_WHITELIST_STORAGE_KEY } from "../constants/constants";
 import { Language, t } from "./i18n";
-import { findFriendshipStatus, getCookie, getWebSessionTokens, instagramApiHeaders, isStillFollowing, jazoest, rememberWwwClaim } from "./utils";
+import { accountKeySuffix, readAccountList } from "./whitelist-manager";
+import { csvCell, downloadBlob, findFriendshipStatus, getCookie, getWebSessionTokens, instagramApiHeaders, isStillFollowing, jazoest, rememberWwwClaim } from "./utils";
 
 // Each entry of pending_follow_requests.json (Instagram data export): the username sits in
 // label_values. The real id is resolved at scan time from the profile page.
-interface PendingRequestEntry {
-  readonly timestamp?: number;
-  readonly label_values?: ReadonlyArray<{
-    readonly label?: string;
-    readonly value?: string;
-    readonly href?: string;
-  }>;
+interface LabelValue {
+  readonly label?: string;
+  readonly value?: string;
+  readonly href?: string;
 }
 
-const USERNAME_PATTERN = /^[a-z0-9._]{1,30}$/i;
+interface PendingRequestEntry {
+  readonly timestamp?: number;
+  readonly label_values?: readonly LabelValue[];
+}
+
+export const USERNAME_PATTERN = /^[a-z0-9._]{1,30}$/i;
 const PROFILE_URL_PATTERN = /^https?:\/\/(?:www\.)?instagram\.com\/(?:_u\/)?([a-z0-9._]{1,30})\/?(?:[?#].*)?$/i;
 // Whole labels only: "ID de usuario" or a display name must not match. The wildcards cover accents and
 // apostrophes, which Instagram exports as mis-decoded UTF-8 (several characters instead of one).
 const USERNAME_LABEL_PATTERN = /^(?:username|(?:nombre de )?usuario|nome de usu.{1,2}rio|benutzername|nom d.{1,3}utilisateur|nome utente|gebruikersnaam)$/i;
+
+/** The username in an instagram.com profile link, or "". */
+export function usernameFromProfileUrl(url: unknown): string {
+  return typeof url === "string" ? PROFILE_URL_PATTERN.exec(url.trim())?.[1] ?? "" : "";
+}
+
+/** The username in the labelled fields of an export entry, or "" when none is certain. */
+export function usernameFromLabelValues(labelValues: readonly LabelValue[]): string {
+  // The username field, when its label is a known one.
+  for (const lv of labelValues) {
+    const value = (lv.value ?? "").trim().replace(/^@/, "");
+    if (USERNAME_LABEL_PATTERN.test((lv.label ?? "").trim()) && USERNAME_PATTERN.test(value)) {
+      return value;
+    }
+  }
+  // Otherwise the profile URL, which does not depend on the export language.
+  for (const lv of labelValues) {
+    const username = usernameFromProfileUrl(lv.href) || usernameFromProfileUrl(lv.value);
+    if (username) {
+      return username;
+    }
+  }
+  return "";
+}
 
 /** Parse `pending_follow_requests.json` into a deduplicated list. */
 export function parsePendingRequests(jsonText: string): CancelRequest[] {
@@ -35,26 +62,7 @@ function parseEntries(entries: PendingRequestEntry[]): CancelRequest[] {
 
   for (const entry of entries) {
     const labelValues = Array.isArray(entry?.label_values) ? entry.label_values : [];
-    let username = "";
-
-    // The username field, when its label is a known one.
-    for (const lv of labelValues) {
-      const value = (lv.value ?? "").trim().replace(/^@/, "");
-      if (USERNAME_LABEL_PATTERN.test((lv.label ?? "").trim()) && USERNAME_PATTERN.test(value)) {
-        username = value;
-        break;
-      }
-    }
-    // Otherwise the profile URL, which does not depend on the export language.
-    if (!username) {
-      for (const lv of labelValues) {
-        const match = PROFILE_URL_PATTERN.exec((lv.href ?? "").trim()) ?? PROFILE_URL_PATTERN.exec((lv.value ?? "").trim());
-        if (match) {
-          username = match[1];
-          break;
-        }
-      }
-    }
+    const username = usernameFromLabelValues(labelValues);
 
     // Never guess: any other field (a display name) could be the username of a different account.
     if (!username) {
@@ -580,18 +588,8 @@ export function buildCancelExportRows(
 
 const todayStamp = (): string => new Date().toISOString().split("T")[0];
 
-function triggerDownload(content: string, mime: string, filename: string): void {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  // Defer revocation: Safari/Firefox download lazily; <1000ms can produce an empty file on slow machines.
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+const triggerDownload = (content: string, mime: string, filename: string): void =>
+  downloadBlob(new Blob([content], { type: mime }), filename);
 
 /** Copy usernames (sorted A→Z, "; "-separated) to the clipboard. Returns the count. */
 export async function copyCancelList(rows: readonly CancelExportRow[]): Promise<number> {
@@ -613,23 +611,23 @@ export function exportCancelCSV(rows: readonly CancelExportRow[]): void {
     "followed_by_viewer", "follows_viewer", "requested_by_viewer",
     "status", "whitelisted", "requested_at",
   ];
-  const esc = (v: unknown) => `"${String(v).replace(/\r?\n/g, " ").replace(/"/g, '""')}"`;
   const lines = rows.map(r =>
     [r.id, r.username, r.full_name, r.profile_pic_url, r.is_private, r.is_verified,
       r.followed_by_viewer, r.follows_viewer, r.requested_by_viewer,
       r.status, r.whitelisted, r.requested_at]
-      .map(esc)
+      .map(csvCell)
       .join(","),
   );
-  triggerDownload([headers.join(","), ...lines].join("\n"), "text/csv;charset=utf-8", "instagram_pending_requests.csv");
+  // BOM and CRLF as in the unfollowers CSV, so Excel reads it as UTF-8.
+  triggerDownload("\ufeff" + [headers.join(","), ...lines].join("\r\n"), "text/csv;charset=utf-8", "instagram_pending_requests.csv");
 }
 
 // Cancel whitelist persistence + backup — separate store from the unfollowers whitelist.
 
 /** Load the cancel whitelist (lowercased usernames) from localStorage. */
-export function loadCancelWhitelist(): string[] {
+export function loadCancelWhitelist(accountId?: string | null): string[] {
   try {
-    const v = JSON.parse(localStorage.getItem(CANCEL_WHITELIST_STORAGE_KEY) ?? "[]");
+    const v = JSON.parse(readAccountList(CANCEL_WHITELIST_STORAGE_KEY, accountId) ?? "[]");
     return Array.isArray(v) ? v.map(x => String(x).toLowerCase()) : [];
   } catch {
     return [];
@@ -637,9 +635,9 @@ export function loadCancelWhitelist(): string[] {
 }
 
 /** Persist the cancel whitelist (deduped, lowercased). */
-export function saveCancelWhitelist(usernames: readonly string[]): void {
+export function saveCancelWhitelist(usernames: readonly string[], accountId?: string | null): void {
   const unique = Array.from(new Set(usernames.map(u => u.toLowerCase())));
-  localStorage.setItem(CANCEL_WHITELIST_STORAGE_KEY, JSON.stringify(unique));
+  localStorage.setItem(CANCEL_WHITELIST_STORAGE_KEY + accountKeySuffix(accountId), JSON.stringify(unique));
 }
 
 /** Download the whitelisted accounts as a JSON backup (UserNode shape). Returns how many were written. */
@@ -696,11 +694,7 @@ export function importCancelWhitelist(
   reader.readAsText(file);
 }
 
-/** Clear the cancel whitelist (with confirmation). Returns true if it was cleared. */
-export function clearCancelWhitelist(lang: Language): boolean {
-  if (!confirm(t(lang, "crClearWhitelistConfirm"))) {
-    return false;
-  }
-  localStorage.removeItem(CANCEL_WHITELIST_STORAGE_KEY);
-  return true;
+/** Asks before clearing the cancel whitelist; the caller then saves the empty list. */
+export function confirmClearCancelWhitelist(lang: Language): boolean {
+  return confirm(t(lang, "crClearWhitelistConfirm"));
 }

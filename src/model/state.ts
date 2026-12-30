@@ -18,6 +18,10 @@ type ScanningState = {
   readonly scanIncomplete?: boolean;
   readonly isScanningActive?: boolean;
   readonly totalScanned?: number;
+  // Account the results belong to: the unfollow queue refuses to run as any other one.
+  readonly viewerId: string | null;
+  // "Everyone except close friends": results hold the whole following list, followers included.
+  readonly allExceptCloseFriends?: boolean;
 };
 
 type UnfollowingState = {
@@ -27,9 +31,13 @@ type UnfollowingState = {
   readonly selectedResults: readonly UserNode[];
   readonly unfollowLog: readonly UnfollowLogEntry[];
   readonly filter: UnfollowFilter;
-  // Why the queue stopped early (action block / cooldown, or no csrftoken), so
-  // the UI does not keep claiming a run is in progress.
-  readonly aborted?: 'blocked' | 'sessionMissing';
+  readonly viewerId: string | null;
+  // "Everyone except close friends": results hold the whole following list, followers included.
+  readonly allExceptCloseFriends?: boolean;
+  // Why the queue stopped early (action block / cooldown, no csrftoken, another
+  // account logged in, or the user pressed Stop), so the UI does not keep
+  // claiming a run is in progress.
+  readonly aborted?: 'blocked' | 'sessionMissing' | 'accountChanged' | 'noCloseFriends' | 'stopped';
 };
 
 // Pending Requests feature: holds the parsed pending requests being managed.

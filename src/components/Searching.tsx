@@ -1,7 +1,20 @@
 import React from "react";
-import { assertUnreachable, getCurrentPageUnfollowers, getMaxPage, getUsersForDisplay, isWithoutProfilePicture } from "../utils/utils";
+import {
+  assertUnreachable,
+  createWhitelistMatcher,
+  getCurrentPageUnfollowers,
+  getMaxPage,
+  getUsersForDisplay,
+  exportToJSON,
+  isWithoutProfilePicture,
+  keepUnchangedSelection,
+  removeFromWhitelist,
+} from "../utils/utils";
 import { State } from "../model/state";
 import { UserNode } from "../model/user";
+import { Timings } from "../model/timings";
+import { formatDuration } from "../utils/cancel-requests";
+import { estimateQueueMs, findMissingCloseFriends, getCloseFriends } from "../utils/close-friends";
 import { saveWhitelist } from "../utils/whitelist-manager";
 import { Language, t } from "../utils/i18n";
 
@@ -15,6 +28,7 @@ export interface SearchingProps {
   toggleUser: (checked: boolean, user: UserNode) => void;
   UserCheckIcon: React.FC;
   UserUncheckIcon: React.FC;
+  timings: Timings;
   lang: Language;
 }
 
@@ -27,6 +41,7 @@ export const Searching = ({
   toggleUser,
   UserCheckIcon,
   UserUncheckIcon,
+  timings,
   lang,
 }: SearchingProps) => {
   if (state.status !== "scanning") {
@@ -40,6 +55,19 @@ export const Searching = ({
     state.searchTerm,
     state.filter,
   );
+  // Protected accounts can be selected (to unprotect them) but are never unfollowed.
+  const isProtected = createWhitelistMatcher(state.whitelistedResults);
+  const unfollowableCount = state.selectedResults.filter(user => !isProtected(user)).length;
+  const isCloseFriend = createWhitelistMatcher(getCloseFriends(state.whitelistedResults));
+  const protectedCount = state.results.filter(isProtected).length;
+  const missingCloseFriends = state.allExceptCloseFriends && !state.isScanningActive
+    ? findMissingCloseFriends(state.whitelistedResults, state.results)
+    : [];
+  const missingText = missingCloseFriends.length > 0
+    ? t(lang, "cfMissing", missingCloseFriends.length, missingCloseFriends.map(name => `@${name}`).join(", "))
+    : "";
+  const maxPage = getMaxPage(usersForDisplay);
+  const currentPage = Math.min(state.page, maxPage);
   let currentLetter = "";
 
   const onNewLetter = (firstLetter: string) => {
@@ -56,15 +84,13 @@ export const Searching = ({
 
     switch (state.currentTab) {
       case "non_whitelisted": {
-        const existingIds = new Set(state.whitelistedResults.map(user => user.id));
-        const usersToAdd = state.selectedResults.filter(user => !existingIds.has(user.id));
+        const usersToAdd = state.selectedResults.filter(user => !isProtected(user));
         whitelistedResults = [...state.whitelistedResults, ...usersToAdd];
         break;
       }
 
       case "whitelisted": {
-        const selectedIds = new Set(state.selectedResults.map(user => user.id));
-        whitelistedResults = state.whitelistedResults.filter(user => !selectedIds.has(user.id));
+        whitelistedResults = removeFromWhitelist(state.whitelistedResults, state.selectedResults);
         break;
       }
 
@@ -72,7 +98,7 @@ export const Searching = ({
         assertUnreachable(state.currentTab);
     }
 
-    saveWhitelist(whitelistedResults);
+    saveWhitelist(whitelistedResults, state.viewerId);
     setState({
       ...state,
       whitelistedResults,
@@ -185,7 +211,7 @@ export const Searching = ({
               <h4>{t(lang, "scanSummary")}</h4>
               <div className="summary-grid">
                 <div className="summary-item">
-                  <span>{t(lang, "nonFollowers")}</span>
+                  <span>{t(lang, state.allExceptCloseFriends ? "following" : "nonFollowers")}</span>
                   <strong>{state.results.filter(u => !u.follows_viewer).length}</strong>
                 </div>
                 <div className="summary-item">
@@ -200,20 +226,22 @@ export const Searching = ({
             </div>
           )}
           <div className="sidebar-footer-controls">
-            <button
-              className="button-control button-pause"
-              onClick={pauseScan}
-            >
-              {scanningPaused ? t(lang, "resume") : t(lang, "pause")}
-            </button>
+            {state.isScanningActive && (
+              <button
+                className="button-control button-pause"
+                onClick={pauseScan}
+              >
+                {scanningPaused ? t(lang, "resume") : t(lang, "pause")}
+              </button>
+            )}
             <div className="sidebar-pagination">
               <div className="pagination-controls">
                 <a
                   onClick={() => {
-                    if (state.page - 1 > 0) {
+                    if (currentPage > 1) {
                       setState({
                         ...state,
-                        page: state.page - 1,
+                        page: currentPage - 1,
                       });
                     }
                   }}
@@ -221,14 +249,14 @@ export const Searching = ({
                   ❮
                 </a>
                 <span>
-                  {state.page}/{getMaxPage(usersForDisplay)}
+                  {currentPage}/{maxPage}
                 </span>
                 <a
                   onClick={() => {
-                    if (state.page < getMaxPage(usersForDisplay)) {
+                    if (currentPage < maxPage) {
                       setState({
                         ...state,
-                        page: state.page + 1,
+                        page: currentPage + 1,
                       });
                     }
                   }}
@@ -241,7 +269,7 @@ export const Searching = ({
         </div>
         <button
           className="unfollow"
-          disabled={state.scanIncomplete || Boolean(state.isScanningActive) || state.selectedResults.length === 0}
+          disabled={state.scanIncomplete || Boolean(state.isScanningActive) || unfollowableCount === 0}
           title={
             state.isScanningActive
               ? t(lang, "scanInProgressWait")
@@ -254,20 +282,40 @@ export const Searching = ({
               alert(t(lang, "unfollowDisabledPartialScan"));
               return;
             }
-            if (!confirm(t(lang, "unfollowConfirm"))) {
+            if (state.allExceptCloseFriends) {
+              if (getCloseFriends(state.whitelistedResults).length === 0) {
+                alert(t(lang, "cfRequired"));
+                return;
+              }
+              const duration = formatDuration(
+                estimateQueueMs(unfollowableCount, timings.timeBetweenUnfollows, timings.timeToWaitAfterFiveUnfollows),
+              );
+              const message = [
+                t(lang, "cfConfirm", unfollowableCount, protectedCount),
+                missingText,
+                t(lang, "cfDuration", duration),
+              ].filter(Boolean).join("\n\n");
+              if (!confirm(message)) {
+                return;
+              }
+              exportToJSON(state.results, `instagram_following_${new Date().toISOString().split("T")[0]}.json`);
+            } else if (!confirm(t(lang, "unfollowConfirm"))) {
               return;
             }
             setState(prevState => {
               if (prevState.status !== "scanning") {
                 return prevState;
               }
-              if (prevState.selectedResults.length === 0) {
+              const isPrevProtected = createWhitelistMatcher(prevState.whitelistedResults);
+              const queue = prevState.selectedResults.filter(user => !isPrevProtected(user));
+              if (queue.length === 0) {
                 alert(t(lang, "selectAtLeastOneUser"));
                 return prevState;
               }
               const newState: State = {
                 ...prevState,
                 status: "unfollowing",
+                selectedResults: queue,
                 percentage: 0,
                 unfollowLog: [],
                 filter: {
@@ -279,13 +327,21 @@ export const Searching = ({
             });
           }}
         >
-          {t(lang, "unfollowCount", state.selectedResults.length)}
+          {t(lang, "unfollowCount", unfollowableCount)}
         </button>
       </aside>
       <article className="results-container">
         {state.scanIncomplete && (
           <div className="scan-warning-banner scan-incomplete-banner" role="alert">
             <span>{t(lang, "partialScanWarning")}</span>
+          </div>
+        )}
+        {state.allExceptCloseFriends && !state.isScanningActive && !state.scanIncomplete && (
+          <div className="scan-warning-banner scan-incomplete-banner" role="status">
+            <span>
+              {t(lang, "cfBanner", state.results.length, protectedCount, state.results.length - protectedCount)}
+              {missingText && <><br />{missingText}</>}
+            </span>
           </div>
         )}
         <nav className="tabs-container">
@@ -322,7 +378,7 @@ export const Searching = ({
             {t(lang, "whitelistedTab")}
           </button>
         </nav>
-        {getCurrentPageUnfollowers(usersForDisplay, state.page).map(user => {
+        {getCurrentPageUnfollowers(usersForDisplay, currentPage).map(user => {
           const firstLetter = user.username.substring(0, 1).toUpperCase();
           return (
             <React.Fragment key={user.id}>
@@ -338,22 +394,28 @@ export const Searching = ({
                       let whitelistedResults: readonly UserNode[] = [];
                       switch (state.currentTab) {
                         case "non_whitelisted":
-                          whitelistedResults = state.whitelistedResults.some(result => result.id === user.id)
+                          whitelistedResults = isProtected(user)
                             ? state.whitelistedResults
                             : [...state.whitelistedResults, user];
                           break;
 
                         case "whitelisted":
-                          whitelistedResults = state.whitelistedResults.filter(
-                            result => result.id !== user.id,
-                          );
+                          whitelistedResults = removeFromWhitelist(state.whitelistedResults, [user]);
                           break;
 
                         default:
                           assertUnreachable(state.currentTab);
                       }
-                      saveWhitelist(whitelistedResults);
-                      setState({ ...state, whitelistedResults });
+                      saveWhitelist(whitelistedResults, state.viewerId);
+                      setState({
+                        ...state,
+                        whitelistedResults,
+                        selectedResults: keepUnchangedSelection(
+                          state.selectedResults,
+                          state.whitelistedResults,
+                          whitelistedResults,
+                        ),
+                      });
                     }}
                   >
                     <img
@@ -381,6 +443,7 @@ export const Searching = ({
                     <span className="fs-medium">{user.full_name}</span>
                   </div>
                   {user.is_verified && <div className="verified-badge">✔</div>}
+                  {isCloseFriend(user) && <span className="private-indicator">CF</span>}
                   {user.is_private && (
                     <div className="flex justify-center w-100">
                       <span className="private-indicator">{t(lang, "private")}</span>

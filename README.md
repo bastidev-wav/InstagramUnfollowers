@@ -43,6 +43,14 @@ A nifty tool that lets you see who doesn't follow you back on Instagram.
 
    <br/><img src="./assets/pending_requests.png" alt="Pending requests screen" />
 
+## 💚 Unfollow Everyone Except Close Friends
+
+1. Click **"Everyone except close friends"**. The scan lists every account you follow, **including people who follow you back**, and adds your close friends to your whitelist
+2. Check the "Whitelisted" tab: close friends carry a "CF" tag
+3. Select who to unfollow and confirm
+
+If Instagram does not say who your close friends are, the start screen asks for their usernames, or for `close_friends.json` from your Instagram data export.
+
 ## 📱 Mobile Usage
 
 For Android users who want to use it on mobile:

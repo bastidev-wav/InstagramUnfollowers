@@ -3,9 +3,20 @@ import { getUnfollowLogForDisplay } from "../utils/utils";
 import { State } from "../model/state";
 import { Language, t } from "../utils/i18n";
 
+const ABORT_MESSAGES = {
+  blocked: "actionBlockedWarning",
+  sessionMissing: "sessionTokenMissing",
+  accountChanged: "queueAccountChanged",
+  noCloseFriends: "cfAborted",
+  stopped: "queueStopped",
+} as const;
+
 interface UnfollowingProps {
   state: State;
   handleUnfollowFilter: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  paused: boolean;
+  onTogglePause: () => void;
+  onStop: () => void;
   lang: Language;
 }
 
@@ -13,12 +24,17 @@ export const Unfollowing = (
   {
     state,
     handleUnfollowFilter,
+    paused,
+    onTogglePause,
+    onStop,
     lang,
   }: UnfollowingProps) => {
 
   if (state.status !== "unfollowing") {
     return null;
   }
+
+  const isQueueRunning = !state.aborted && state.unfollowLog.length < state.selectedResults.length;
 
   return (
     <section className="workspace-layout">
@@ -48,11 +64,21 @@ export const Unfollowing = (
             &nbsp;{t(lang, "failed")}
           </label>
         </menu>
+        {isQueueRunning && (
+          <div className="sidebar-footer-controls">
+            <button type="button" className="button-control button-pause" onClick={onTogglePause}>
+              {t(lang, paused ? "resume" : "pause")}
+            </button>
+            <button type="button" className="button-control button-pause" onClick={onStop}>
+              {t(lang, "crStop")}
+            </button>
+          </div>
+        )}
       </aside>
       <article className="unfollow-log-container">
         {state.aborted && (
           <div className="fs-large p-medium clr-red" role="alert">
-            {t(lang, state.aborted === "sessionMissing" ? "sessionTokenMissing" : "actionBlockedWarning")}
+            {t(lang, ABORT_MESSAGES[state.aborted])}
           </div>
         )}
         {state.unfollowLog.length === state.selectedResults.length && (
@@ -64,7 +90,12 @@ export const Unfollowing = (
         )}
         {getUnfollowLogForDisplay(state.unfollowLog, state.searchTerm, state.filter).map(
           (entry, index) =>
-            entry.unfollowedSuccessfully ? (
+            entry.skipped ? (
+              <div className="p-medium" key={entry.user.id}>
+                {t(lang, "skippedWhitelisted")} {entry.user.username} [{index + 1}/
+                {state.selectedResults.length}]
+              </div>
+            ) : entry.unfollowedSuccessfully ? (
               <div className="p-medium" key={entry.user.id}>
                 {t(lang, "unfollowed")}
                 <a

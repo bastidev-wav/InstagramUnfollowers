@@ -29,13 +29,13 @@ export function downloadBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-export function exportToJSON(users: readonly UserNode[]) {
-  downloadBlob(new Blob([JSON.stringify(users, null, 2)], { type: "application/json" }), "instagram_unfollowers.json");
+export function exportToJSON(users: readonly UserNode[], filename: string = "instagram_unfollowers.json") {
+  downloadBlob(new Blob([JSON.stringify(users, null, 2)], { type: "application/json" }), filename);
 }
 
 // Spreadsheet apps execute cells starting with these characters, so they get a
 // leading apostrophe and every cell is quoted.
-function csvCell(value: unknown): string {
+export function csvCell(value: unknown): string {
   const text = value === null || value === undefined ? "" : String(value);
   const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
   return `"${safe.replace(/"/g, '""')}"`;
@@ -57,6 +57,18 @@ export function exportToCSV(users: readonly UserNode[]) {
   downloadBlob(new Blob([csvContent], { type: "text/csv;charset=utf-8" }), "instagram_unfollowers.csv");
 }
 
+// CSP-safe avatar: inline SVG data: URL so nothing loads from an external image service.
+export const placeholderAvatar = (seed: string): string => {
+  const initials = (seed || "?").trim().slice(0, 2).toUpperCase();
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">` +
+    `<rect width="100" height="100" rx="12" fill="#25231f"/>` +
+    `<text x="50" y="50" dy="0.35em" text-anchor="middle" font-family="Avenir Next,Trebuchet MS,sans-serif" font-size="42" font-weight="700" fill="#e0a33a">${initials}</text>` +
+    `</svg>`;
+  // encodeURIComponent (not btoa) so non-ASCII usernames don't break the data URL.
+  return "data:image/svg+xml," + encodeURIComponent(svg);
+};
+
 export function getMaxPage(nonFollowersList: readonly UserNode[]): number {
   const pageCalc = Math.ceil(nonFollowersList.length / UNFOLLOWERS_PER_PAGE);
   return pageCalc < 1 ? 1 : pageCalc;
@@ -74,7 +86,9 @@ export function deduplicateUsersById(users: readonly UserNode[], seenIds = new S
 
 export function getCurrentPageUnfollowers(nonFollowersList: readonly UserNode[], currentPage: number): readonly UserNode[] {
   const sortedList = [...nonFollowersList].sort((a, b) => (a.username > b.username ? 1 : -1));
-  const startIndex = UNFOLLOWERS_PER_PAGE * (currentPage - 1);
+  // The list can shrink (search, filters, whitelisting) and leave the page out of range.
+  const page = Math.min(currentPage, getMaxPage(nonFollowersList));
+  const startIndex = UNFOLLOWERS_PER_PAGE * (page - 1);
   return sortedList.slice(startIndex, startIndex + UNFOLLOWERS_PER_PAGE);
 }
 
@@ -85,6 +99,33 @@ export function isWithoutProfilePicture(user: UserNode): boolean {
   return WITHOUT_PROFILE_PICTURE_URL_IDS.some(id => user.profile_pic_url.includes(id));
 }
 
+/**
+ * Returns a function telling whether an account is protected. Usernames count as
+ * well as ids, because pasted whitelist entries only know the username.
+ */
+export function createWhitelistMatcher(whitelist: readonly UserNode[]): (user: UserNode) => boolean {
+  const ids = new Set(whitelist.map(user => user.id));
+  const usernames = new Set(whitelist.map(user => user.username.toLowerCase()));
+  return user => ids.has(user.id) || usernames.has(user.username.toLowerCase());
+}
+
+/** Removes every whitelist entry protecting any of `users`, whether by id or by username. */
+export function removeFromWhitelist(whitelist: readonly UserNode[], users: readonly UserNode[]): readonly UserNode[] {
+  const isRemoved = createWhitelistMatcher(users);
+  return whitelist.filter(entry => !isRemoved(entry));
+}
+
+/** Drops from the selection every account whose protection differs between both whitelists. */
+export function keepUnchangedSelection(
+  selected: readonly UserNode[],
+  previousWhitelist: readonly UserNode[],
+  nextWhitelist: readonly UserNode[],
+): readonly UserNode[] {
+  const wasProtected = createWhitelistMatcher(previousWhitelist);
+  const isProtected = createWhitelistMatcher(nextWhitelist);
+  return selected.filter(user => wasProtected(user) === isProtected(user));
+}
+
 export function getUsersForDisplay(
   results: readonly UserNode[],
   whitelistedResults: readonly UserNode[],
@@ -93,9 +134,9 @@ export function getUsersForDisplay(
   filter: ScanningFilter,
 ): readonly UserNode[] {
   const users: UserNode[] = [];
-  const whitelistedIds = new Set(whitelistedResults.map(user => user.id));
+  const isProtected = createWhitelistMatcher(whitelistedResults);
   for (const result of results) {
-    const isWhitelisted = whitelistedIds.has(result.id);
+    const isWhitelisted = isProtected(result);
     switch (currentTab) {
       case "non_whitelisted":
         if (isWhitelisted) {
@@ -138,10 +179,11 @@ export function getUsersForDisplay(
 export function getUnfollowLogForDisplay(log: readonly UnfollowLogEntry[], searchTerm: string, filter: UnfollowFilter) {
   const entries: UnfollowLogEntry[] = [];
   for (const entry of log) {
+    // Skipped (protected) accounts are neither successes nor failures: always shown.
     if (!filter.showSucceeded && entry.unfollowedSuccessfully) {
       continue;
     }
-    if (!filter.showFailed && !entry.unfollowedSuccessfully) {
+    if (!filter.showFailed && !entry.unfollowedSuccessfully && !entry.skipped) {
       continue;
     }
     const userMatchesSearchTerm = entry.user.username.toLowerCase().includes(searchTerm.toLowerCase());
@@ -230,7 +272,7 @@ export function instagramApiHeaders(extra: Record<string, string> = {}): Record<
   return headers;
 }
 
-export type UnfollowOutcome = 'unfollowed' | 'failed' | 'blocked';
+export type UnfollowOutcome = 'unfollowed' | 'failed' | 'blocked' | 'accountChanged';
 
 export interface UnfollowResult {
   readonly outcome: UnfollowOutcome;
@@ -338,10 +380,18 @@ export async function isStillFollowing(user: { readonly id: string; readonly use
 // gone: the response's friendship_status says so, or a follow-up search of
 // the viewer's following list no longer finds the account. A 2xx alone proves
 // nothing (Instagram answers unknown routes with a 200 HTML page).
-export async function unfollowUser(user: { readonly id: string; readonly username: string }, csrftoken: string): Promise<UnfollowResult> {
+// Nothing is sent when `viewerId`, the account the scan belongs to, is no longer the logged-in one.
+export async function unfollowUser(
+  user: { readonly id: string; readonly username: string },
+  csrftoken: string,
+  viewerId: string,
+): Promise<UnfollowResult> {
   const tokens = await getWebSessionTokens();
   if (tokens === null) {
     return { outcome: 'failed', detail: 'could not find the fb_dtsg/lsd session tokens on the page' };
+  }
+  if (getCookie('ds_user_id') !== viewerId) {
+    return { outcome: 'accountChanged', detail: 'another account is logged in; nothing was sent' };
   }
   const body = new URLSearchParams({
     container_module: 'profile',
@@ -397,6 +447,10 @@ export async function unfollowUser(user: { readonly id: string; readonly usernam
   }
 
   const stillFollowing = await isStillFollowing(user);
+  if (getCookie('ds_user_id') !== viewerId) {
+    // That lookup read another account's list, so it confirms nothing.
+    return { outcome: 'accountChanged', detail: 'the account changed before the unfollow could be confirmed' };
+  }
   if (stillFollowing === true) {
     return { outcome: 'failed', detail: `Instagram answered but the account is still in your following list. Response: ${JSON.stringify(data).slice(0, 500)}` };
   }
@@ -464,11 +518,47 @@ export async function fetchFriendshipsPage(kind: FriendshipsListKind, maxId?: st
   return fetchFriendshipsPageFromUrl(friendshipsUrlGenerator(kind, maxId, count, userId));
 }
 
-async function fetchFriendshipsPageFromUrl(url: string, headers?: Record<string, string>): Promise<FriendshipsPage> {
-  const response = await fetch(url, {
-    credentials: 'same-origin',
-    headers: headers ?? instagramApiHeaders(),
+async function fetchFriendshipsPageFromUrl(url: string): Promise<FriendshipsPage> {
+  const data = await fetchApiJson(url, { headers: instagramApiHeaders() });
+  if (!data?.users && data?.message) {
+    throw new InstagramApiError(200, data.message);
+  }
+  return data as FriendshipsPage;
+}
+
+/**
+ * Which of these accounts are in the viewer's close friends list, asked with
+ * the read-only friendships/show_many call. Throws unless Instagram answers for
+ * every single account: a missing answer must never read as "not a close friend".
+ */
+export async function fetchCloseFriendIds(userIds: readonly string[]): Promise<ReadonlySet<string>> {
+  const body = new URLSearchParams({ user_ids: userIds.join(',') });
+  const tokens = await getWebSessionTokens();
+  if (tokens !== null) {
+    body.set('jazoest', jazoest(tokens.fbDtsg));
+    body.set('fb_dtsg', tokens.fbDtsg);
+  }
+  const data = await fetchApiJson('https://www.instagram.com/api/v1/friendships/show_many/', {
+    method: 'POST',
+    headers: instagramApiHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
+    body: body.toString(),
   });
+  const statuses = data?.friendship_statuses;
+  const closeFriends = new Set<string>();
+  for (const id of userIds) {
+    const isCloseFriend = statuses?.[id]?.is_bestie;
+    if (typeof isCloseFriend !== 'boolean') {
+      throw new InstagramApiError(200, `Instagram did not say whether ${id} is a close friend`);
+    }
+    if (isCloseFriend) {
+      closeFriends.add(id);
+    }
+  }
+  return closeFriends;
+}
+
+async function fetchApiJson(url: string, init: RequestInit): Promise<any> {
+  const response = await fetch(url, { credentials: 'same-origin', ...init });
   rememberWwwClaim(response);
   const contentType = response.headers.get('content-type') || '';
   const text = await response.text().catch(() => '');
@@ -488,10 +578,10 @@ async function fetchFriendshipsPageFromUrl(url: string, headers?: Record<string,
   } catch {
     throw new InstagramApiError(response.status, describe(), true);
   }
-  if (data?.status === 'fail' || (!data?.users && data?.message)) {
+  if (data?.status === 'fail') {
     throw new InstagramApiError(response.status, data?.message || `Instagram returned failure status for ${url}`);
   }
-  return data as FriendshipsPage;
+  return data;
 }
 
 export function rawFriendshipUserToUserNode(raw: RawFriendshipUser, followsViewer: boolean): UserNode {

@@ -169,6 +169,7 @@ export const Toolbar = ({
                 case "scanning":
                   return setState({
                     ...state,
+                    page: 1,
                     searchTerm: e.currentTarget.value,
                   });
                 case "unfollowing":

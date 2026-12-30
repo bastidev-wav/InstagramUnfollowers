@@ -1,7 +1,7 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from "react";
 import { State } from "../model/state";
 import { CancelRequest, CancelStatus } from "../model/cancel-request";
-import { getCookie, sleep } from "../utils/utils";
+import { getCookie, placeholderAvatar, sleep } from "../utils/utils";
 import {
   buildCancelExportRows,
   cancelFollowRequest,
@@ -76,18 +76,6 @@ const STATUS_LABELS: Record<CancelStatus, TranslationKey> = {
   ghost: "crStatusNotFound",
 };
 
-// CSP-safe avatar: inline SVG data: URL so nothing loads from an external image service.
-const placeholderAvatar = (seed: string): string => {
-  const initials = (seed || "?").trim().slice(0, 2).toUpperCase();
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">` +
-    `<rect width="100" height="100" rx="12" fill="#25231f"/>` +
-    `<text x="50" y="50" dy="0.35em" text-anchor="middle" font-family="Avenir Next,Trebuchet MS,sans-serif" font-size="42" font-weight="700" fill="#e0a33a">${initials}</text>` +
-    `</svg>`;
-  // encodeURIComponent (not btoa) so non-ASCII usernames don't break the data URL.
-  return "data:image/svg+xml," + encodeURIComponent(svg);
-};
-
 // "skipped" is included so un-whitelisting a mid-run skipped account re-enables selection;
 // "failed" so a failed account can be retried (it is re-resolved before acting).
 const isActionable = (status: CancelStatus): boolean =>
@@ -141,7 +129,7 @@ export const CancelRequests = ({ state, setState, lang, onLanguageChange }: Canc
   const [scanBatchSize, setScanBatchSize] = useState<number>(SCAN_BATCH_SIZES[0]);
 
   const [whitelist, setWhitelist] = useState<Set<string>>(() =>
-    new Set<string>([...loadCancelWhitelist(), ...loadWhitelist().map(u => u.username.toLowerCase())]),
+    new Set<string>([...loadCancelWhitelist(viewerIdRef.current), ...loadWhitelist(viewerIdRef.current).map(u => u.username.toLowerCase())]),
   );
   // Ref kept in sync so async loops read the latest whitelist (avoids stale-closure bugs mid-run).
   const whitelistRef = useRef(whitelist);
@@ -321,8 +309,8 @@ export const CancelRequests = ({ state, setState, lang, onLanguageChange }: Canc
       if (r) { r.selected = false; }
     }
     setWhitelist(next);
-    const sharedKeys = new Set(loadWhitelist().map(u => u.username.toLowerCase()));
-    saveCancelWhitelist(Array.from(next).filter(u => !sharedKeys.has(u)));
+    const sharedKeys = new Set(loadWhitelist(viewerIdRef.current).map(u => u.username.toLowerCase()));
+    saveCancelWhitelist(Array.from(next).filter(u => !sharedKeys.has(u)), viewerIdRef.current);
     forceRender();
   };
   // Bulk version for the accounts selected in the current tab, like the unfollowers sidebar.
@@ -335,15 +323,15 @@ export const CancelRequests = ({ state, setState, lang, onLanguageChange }: Canc
       r.selected = false;
     }
     setWhitelist(next);
-    const sharedKeys = new Set(loadWhitelist().map(u => u.username.toLowerCase()));
-    saveCancelWhitelist(Array.from(next).filter(u => !sharedKeys.has(u)));
+    const sharedKeys = new Set(loadWhitelist(viewerIdRef.current).map(u => u.username.toLowerCase()));
+    saveCancelWhitelist(Array.from(next).filter(u => !sharedKeys.has(u)), viewerIdRef.current);
     forceRender();
   };
 
   const applyWhitelist = (usernames: readonly string[]) => {
     // Re-merge with the shared unfollowers whitelist so importing/clearing the cancel-specific list
     // does not silently drop protection for accounts protected via the other module.
-    const sharedEntries = loadWhitelist().map(u => u.username.toLowerCase());
+    const sharedEntries = loadWhitelist(viewerIdRef.current).map(u => u.username.toLowerCase());
     const sharedKeys = new Set(sharedEntries);
     const next = new Set([...usernames.map(u => u.toLowerCase()), ...sharedEntries]);
     // Unselect every account whose protection changes, in either direction (see toggleWhitelist).
@@ -352,7 +340,7 @@ export const CancelRequests = ({ state, setState, lang, onLanguageChange }: Canc
     setWhitelist(next);
     // Save ONLY cancel-specific entries (like toggleWhitelist); else iucr_whitelist gets polluted
     // with shared entries when a merged list is imported.
-    saveCancelWhitelist(Array.from(usernames).filter(u => !sharedKeys.has(u.toLowerCase())));
+    saveCancelWhitelist(Array.from(usernames).filter(u => !sharedKeys.has(u.toLowerCase())), viewerIdRef.current);
     forceRender();
   };
 

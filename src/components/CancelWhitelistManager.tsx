@@ -1,6 +1,6 @@
 ﻿import React, { useEffect, useRef, useState } from "react";
 import { CancelRequest } from "../model/cancel-request";
-import { clearCancelWhitelist, exportCancelWhitelist, importCancelWhitelist } from "../utils/cancel-requests";
+import { confirmClearCancelWhitelist, exportCancelWhitelist, importCancelWhitelist } from "../utils/cancel-requests";
 import { Language, t } from "../utils/i18n";
 
 interface CancelWhitelistManagerProps {
@@ -62,7 +62,7 @@ export const CancelWhitelistManager = ({ whitelistUsernames, requests, onWhiteli
   };
 
   const handleClear = () => {
-    if (clearCancelWhitelist(lang)) {
+    if (confirmClearCancelWhitelist(lang)) {
       onWhitelistUpdate([]);
       flash("success", t(lang, "crWhitelistCleared"));
     }

@@ -8,6 +8,8 @@ export interface UserNode {
     readonly followed_by_viewer: boolean;
     readonly follows_viewer: boolean;
     readonly requested_by_viewer: boolean;
+    // Whitelist entries only: imported from close_friends.json.
+    readonly close_friend?: boolean;
     // Optional: populated only for the local preview/demo data. The private
     // REST endpoints used for real scans (see utils/utils.ts) don't return
     // story-reel data, and nothing in the app reads this field, so it's kept

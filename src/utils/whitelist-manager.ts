@@ -1,6 +1,6 @@
 import { UserNode } from "../model/user";
 import { Timings } from "../model/timings";
-import { WHITELISTED_RESULTS_STORAGE_KEY, TIMINGS_STORAGE_KEY, LAST_SCAN_RESULTS_STORAGE_KEY, LAST_SCAN_TIMESTAMP_STORAGE_KEY, BLOCKED_UNTIL_STORAGE_KEY } from "../constants/constants";
+import { WHITELISTED_RESULTS_STORAGE_KEY, TIMINGS_STORAGE_KEY, LAST_SCAN_RESULTS_STORAGE_KEY, LAST_SCAN_TIMESTAMP_STORAGE_KEY, LAST_SCAN_INCOMPLETE_STORAGE_KEY, BLOCKED_UNTIL_STORAGE_KEY } from "../constants/constants";
 import { deduplicateUsersById, downloadBlob, getCookie } from "./utils";
 import { Language, t } from "./i18n";
 
@@ -69,18 +69,24 @@ export const importWhitelist = (
 };
 
 /**
- * Clear all whitelist data. The caller confirms with the user first.
+ * Storage key suffix of an account: the given one, or the logged-in one.
  */
-export const clearWhitelist = (): void => {
-  localStorage.removeItem(WHITELISTED_RESULTS_STORAGE_KEY);
-};
+export const accountKeySuffix = (accountId?: string | null): string => `-${accountId ?? getCookie("ds_user_id") ?? ""}`;
+
+/**
+ * Reads a whitelist of one account. Accounts without a list of their own yet
+ * start from the list older versions shared between all accounts, so nobody
+ * loses protection; saving creates the account's own list.
+ */
+export const readAccountList = (key: string, accountId?: string | null): string | null =>
+  localStorage.getItem(key + accountKeySuffix(accountId)) ?? localStorage.getItem(key);
 
 /**
  * Load whitelist from localStorage
  */
-export const loadWhitelist = (): readonly UserNode[] => {
+export const loadWhitelist = (accountId?: string | null): readonly UserNode[] => {
   try {
-    const whitelistedResultsFromStorage = localStorage.getItem(WHITELISTED_RESULTS_STORAGE_KEY);
+    const whitelistedResultsFromStorage = readAccountList(WHITELISTED_RESULTS_STORAGE_KEY, accountId);
     if (!whitelistedResultsFromStorage) {
       return [];
     }
@@ -94,9 +100,9 @@ export const loadWhitelist = (): readonly UserNode[] => {
 /**
  * Save whitelist to localStorage
  */
-export const saveWhitelist = (whitelistedUsers: readonly UserNode[]): void => {
+export const saveWhitelist = (whitelistedUsers: readonly UserNode[], accountId?: string | null): void => {
   try {
-    localStorage.setItem(WHITELISTED_RESULTS_STORAGE_KEY, JSON.stringify(whitelistedUsers));
+    localStorage.setItem(WHITELISTED_RESULTS_STORAGE_KEY + accountKeySuffix(accountId), JSON.stringify(whitelistedUsers));
   } catch (e) {
     console.warn("Could not save whitelist to storage:", e);
   }
@@ -152,33 +158,50 @@ export const saveTimings = (timings: Timings): void => {
 };
 
 /**
- * Cache completed scan results locally for instant recall.
- * Scoped to the logged-in account: one shared key would show the previous
- * account's results after switching accounts.
- */
-const cacheKeySuffix = (accountId?: string | null): string => `-${accountId ?? getCookie("ds_user_id") ?? ""}`;
-
-/**
+ * Cache completed scan results locally for instant recall, per account.
  * `accountId` is the viewer captured when the scan started. Passing it keeps a
  * scan that outlives an account switch under the account it came from, instead
  * of overwriting the new account's cache.
  */
-export const saveCachedScanResults = (results: readonly UserNode[], accountId?: string | null): void => {
+export const saveCachedScanResults = (results: readonly UserNode[], incomplete: boolean, accountId?: string | null): void => {
   try {
-    const suffix = cacheKeySuffix(accountId);
+    const suffix = accountKeySuffix(accountId);
     localStorage.setItem(LAST_SCAN_RESULTS_STORAGE_KEY + suffix, JSON.stringify(results));
     localStorage.setItem(LAST_SCAN_TIMESTAMP_STORAGE_KEY + suffix, String(Date.now()));
+    localStorage.setItem(LAST_SCAN_INCOMPLETE_STORAGE_KEY + suffix, String(incomplete));
   } catch (e) {
     console.warn("Could not cache scan results:", e);
+  }
+};
+
+export interface CachedScan {
+  readonly results: readonly UserNode[];
+  readonly timestamp: number;
+  // The scan was interrupted, so unfollowing stays locked when it is loaded again.
+  readonly incomplete: boolean;
+}
+
+/**
+ * Drop an account that was just unfollowed, keeping the date of the scan.
+ */
+export const removeFromCachedScan = (userId: string, accountId: string): void => {
+  try {
+    const key = LAST_SCAN_RESULTS_STORAGE_KEY + accountKeySuffix(accountId);
+    const parsed = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (Array.isArray(parsed)) {
+      localStorage.setItem(key, JSON.stringify((parsed as UserNode[]).filter(user => user.id !== userId)));
+    }
+  } catch (e) {
+    console.warn("Could not update the cached scan:", e);
   }
 };
 
 /**
  * Load cached scan results from localStorage
  */
-export const loadCachedScanResults = (): { results: readonly UserNode[]; timestamp: number } | null => {
+export const loadCachedScanResults = (): CachedScan | null => {
   try {
-    const suffix = cacheKeySuffix();
+    const suffix = accountKeySuffix();
     const raw = localStorage.getItem(LAST_SCAN_RESULTS_STORAGE_KEY + suffix);
     const time = localStorage.getItem(LAST_SCAN_TIMESTAMP_STORAGE_KEY + suffix);
     if (!raw || !time) {
@@ -191,6 +214,7 @@ export const loadCachedScanResults = (): { results: readonly UserNode[]; timesta
     return {
       results: deduplicateUsersById(parsed as readonly UserNode[]),
       timestamp: Number(time),
+      incomplete: localStorage.getItem(LAST_SCAN_INCOMPLETE_STORAGE_KEY + suffix) === "true",
     };
   } catch {
     return null;

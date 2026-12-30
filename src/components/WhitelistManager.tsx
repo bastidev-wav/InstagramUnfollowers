@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
-import { Typename, UserNode } from "../model/user";
-import { exportWhitelist, importWhitelist, clearWhitelist, mergeWhitelists } from "../utils/whitelist-manager";
+import { UserNode } from "../model/user";
+import { placeholderAvatar } from "../utils/utils";
+import { exportWhitelist, importWhitelist, mergeWhitelists } from "../utils/whitelist-manager";
 import { Language, t } from "../utils/i18n";
 
 interface WhitelistManagerProps {
@@ -68,7 +69,6 @@ export const WhitelistManager = ({ whitelistedUsers, onWhitelistUpdate, lang }: 
     if (!confirm(t(lang, "clearWhitelistConfirm"))) {
       return;
     }
-    clearWhitelist();
     onWhitelistUpdate([]);
     setMessage({ type: "success", text: t(lang, "whitelistCleared") });
     setTimeout(() => setMessage(null), 3000);
@@ -100,25 +100,12 @@ export const WhitelistManager = ({ whitelistedUsers, onWhitelistUpdate, lang }: 
       id: `pasted_${username}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       username,
       full_name: username,
-      profile_pic_url: `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(username)}&backgroundColor=0f172a,1f2937,312e81&fontFamily=Verdana`,
+      profile_pic_url: placeholderAvatar(username),
       is_private: false,
       is_verified: false,
       followed_by_viewer: true,
       follows_viewer: false,
       requested_by_viewer: false,
-      reel: {
-        id: `pasted_${username}_${Date.now()}`,
-        expiring_at: 0,
-        has_pride_media: false,
-        latest_reel_media: 0,
-        seen: null,
-        owner: {
-          __typename: Typename.GraphUser,
-          id: `pasted_${username}_${Date.now()}`,
-          profile_pic_url: `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(username)}`,
-          username,
-        },
-      },
     }));
 
     const updated = [...whitelistedUsers, ...newNodes];
@@ -148,7 +135,8 @@ export const WhitelistManager = ({ whitelistedUsers, onWhitelistUpdate, lang }: 
       )}
 
       <div className="whitelist-actions">
-        <button 
+        <button
+          type="button"
           className="btn btn-export" 
           onClick={handleExport}
           disabled={whitelistedUsers.length === 0}
@@ -181,7 +169,8 @@ export const WhitelistManager = ({ whitelistedUsers, onWhitelistUpdate, lang }: 
             </label>
           </div>
 
-          <button 
+          <button
+            type="button"
             className="btn btn-import" 
             onClick={handleImportClick}
             title={t(lang, "importWhitelist")}
@@ -206,7 +195,8 @@ export const WhitelistManager = ({ whitelistedUsers, onWhitelistUpdate, lang }: 
           📋 {t(lang, "pasteWhitelist")}
         </button>
 
-        <button 
+        <button
+          type="button"
           className="btn btn-clear" 
           onClick={handleClear}
           disabled={whitelistedUsers.length === 0}
