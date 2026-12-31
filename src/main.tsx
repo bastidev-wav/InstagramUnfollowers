@@ -30,6 +30,7 @@ import {
   deduplicateUsersById,
   fetchCloseFriendIds,
   fetchFriendshipsPage,
+  fetchNotFollowedIds,
   FriendshipsListKind,
   FriendshipsPage,
   getCookie,
@@ -41,6 +42,7 @@ import {
   placeholderAvatar,
   RawFriendshipUser,
   rawFriendshipUserToUserNode,
+  removeFollower,
   sleep,
   unfollowUser,
 } from "./utils/utils";
@@ -291,7 +293,7 @@ function App() {
     onManualCloseFriends(result.usernames);
   };
 
-  const onScan = async (allExceptCloseFriends: boolean = false) => {
+  const onScan = async (mode?: "allExceptCloseFriends" | "removeFollowers") => {
     if (state.status !== "initial") {
       return;
     }
@@ -325,6 +327,7 @@ function App() {
       return;
     }
     const whitelistedResults = loadWhitelist();
+    const allExceptCloseFriends = mode === "allExceptCloseFriends";
     if (allExceptCloseFriends && closeFriendsSource === "manual" && getCloseFriends(whitelistedResults).length === 0) {
       setToast({ show: true, text: t(lang, "cfRequired") });
       return;
@@ -340,6 +343,7 @@ function App() {
       percentage: 0,
       isScanningActive: true,
       allExceptCloseFriends,
+      removeFollowers: mode === "removeFollowers",
       results: [],
       selectedResults: [],
       whitelistedResults,
@@ -518,7 +522,7 @@ function App() {
     const viewerId = getCookie("ds_user_id");
     if (viewerId === null) {
       setState(prevState =>
-        prevState.status === "scanning" ? { ...prevState, isScanningActive: false } : prevState,
+        prevState.status === "scanning" ? { ...prevState, isScanningActive: false, scanIncomplete: true } : prevState,
       );
       setToast({ show: true, text: t(langRef.current, "scanFailedFollowing") });
       return;
@@ -526,6 +530,7 @@ function App() {
 
     const scanAccountChanged = new Error("Instagram account changed during scan");
     const allExceptCloseFriends = state.allExceptCloseFriends === true;
+    const removeFollowers = state.removeFollowers === true;
     const detectCloseFriends = allExceptCloseFriends && closeFriendsSource !== "manual";
     const checkScanAccount = () => {
       if (getCookie("ds_user_id") !== viewerId) {
@@ -709,7 +714,8 @@ function App() {
       };
 
       // Who follows back does not matter when everyone but close friends goes: skip those requests.
-      if (!allExceptCloseFriends) {
+      // Followers to remove are checked page by page with Instagram, so they need no index either.
+      if (!allExceptCloseFriends && !removeFollowers) {
         const followersCompleted = await fetchList(
           "followers",
           FOLLOWERS_PAGE_SAFETY_LIMIT,
@@ -741,7 +747,8 @@ function App() {
         );
       }
 
-      // Phase 2: Walk the viewer's following list and check each against the follower index.
+      // Phase 2: Walk the viewer's following list and check each against the follower index
+      // (or, to remove followers, the followers list, asking Instagram who is not followed).
       // Accounts not in the index genuinely do not follow back and are progressively streamed to UI.
       const nonFollowers: UserNode[] = [];
       const seenNonFollowerIds = new Set<string>();
@@ -758,7 +765,7 @@ function App() {
         setToast({ show: true, text: t(langRef.current, message) });
       };
 
-      const checkFollowingPage = async (pageUsers: readonly RawFriendshipUser[]): Promise<boolean> => {
+      const checkPage = async (pageUsers: readonly RawFriendshipUser[]): Promise<boolean> => {
         if (detectCloseFriends && pageUsers.length > 0) {
           const nodes = pageUsers.map(user => rawFriendshipUserToUserNode(user, false));
           await sleep(Math.floor(Math.random() * 700) + 300);
@@ -772,9 +779,20 @@ function App() {
         }
         const nonFollowersBatch: UserNode[] = [];
 
+        if (removeFollowers && pageUsers.length > 0) {
+          const nodes = pageUsers.map(user => ({ ...rawFriendshipUserToUserNode(user, true), followed_by_viewer: false }));
+          await sleep(Math.floor(Math.random() * 700) + 300);
+          const result = await requestWithRetry("followed accounts", () => fetchNotFollowedIds(nodes.map(node => node.id)));
+          checkScanAccount();
+          if (!result.ok) {
+            return false; // Not knowing who is followed leaves the scan incomplete, and removal locked.
+          }
+          nonFollowersBatch.push(...nodes.filter(node => result.value.has(node.id)));
+        }
+
         for (const user of pageUsers) {
           const followsViewer = !allExceptCloseFriends && isUserInFollowerIndex(followerIndex, user);
-          if (!followsViewer) {
+          if (!removeFollowers && !followsViewer) {
             nonFollowersBatch.push(rawFriendshipUserToUserNode(user, false));
           }
           checkedCount++;
@@ -797,16 +815,16 @@ function App() {
 
         setToast({
           show: true,
-          text: t(langRef.current, "scanningFollowingProgress", checkedCount),
+          text: t(langRef.current, removeFollowers ? "fansProgress" : "scanningFollowingProgress", checkedCount),
         });
 
         return true;
       };
 
       const followingCompleted = await fetchList(
-        "following",
-        FOLLOWING_PAGE_SAFETY_LIMIT,
-        checkFollowingPage,
+        removeFollowers ? "followers" : "following",
+        removeFollowers ? FOLLOWERS_PAGE_SAFETY_LIMIT : FOLLOWING_PAGE_SAFETY_LIMIT,
+        checkPage,
       );
       checkScanAccount();
 
@@ -831,19 +849,19 @@ function App() {
 
       if (!followingCompleted && checkedCount === 0) {
         setState(prevState =>
-          prevState.status === "scanning" ? { ...prevState, isScanningActive: false } : prevState,
+          prevState.status === "scanning" ? { ...prevState, isScanningActive: false, scanIncomplete: true } : prevState,
         );
         setToast({
           show: true,
-          text: t(langRef.current, "scanFailedFollowing"),
+          text: t(langRef.current, removeFollowers ? "scanFailedFollowers" : "scanFailedFollowing"),
         });
         return;
       }
 
       const scanIsComplete = followingCompleted;
 
-      // The cache holds non-followers: a whole following list must not replace it.
-      if (!allExceptCloseFriends && (scanIsComplete || nonFollowers.length > 0)) {
+      // The cache holds non-followers: the lists of the other modes must not replace it.
+      if (!allExceptCloseFriends && !removeFollowers && (scanIsComplete || nonFollowers.length > 0)) {
         saveCachedScanResults(nonFollowers, !scanIsComplete, viewerId);
         setCachedScan({ results: nonFollowers, timestamp: Date.now(), incomplete: !scanIsComplete });
       }
@@ -896,7 +914,7 @@ function App() {
     if (state.status !== "unfollowing" || isLocalPreview) {
       return;
     }
-    const { selectedResults, viewerId, allExceptCloseFriends } = state;
+    const { selectedResults, viewerId, allExceptCloseFriends, removeFollowers } = state;
     // Set when the user leaves this queue, so a loop still waiting on a request
     // or a pause can never touch the state of a later queue.
     let discarded = false;
@@ -986,16 +1004,16 @@ function App() {
 
         requestsSent++;
         try {
-          const result = await unfollowUser(user, csrftoken, viewerId);
+          const result = await (removeFollowers ? removeFollower : unfollowUser)(user, csrftoken, viewerId);
           if (result.outcome !== "unfollowed") {
-            console.warn(`Unfollow for ${user.username} not confirmed: ${result.detail}`);
+            console.warn(`${removeFollowers ? "Removal" : "Unfollow"} of ${user.username} not confirmed: ${result.detail}`);
           }
           if (result.outcome === "accountChanged") {
             abort("accountChanged");
             return;
           }
           logResult(result.outcome === "unfollowed");
-          if (result.outcome === "unfollowed") {
+          if (result.outcome === "unfollowed" && !removeFollowers) {
             removeFromCachedScan(user.id, viewerId);
             setCachedScan(loadCachedScanResults());
           }
@@ -1051,7 +1069,8 @@ function App() {
         askForCloseFriends={closeFriendsSource !== "auto"}
         onPasteCloseFriends={onPasteCloseFriends}
         onLoadCloseFriends={onLoadCloseFriends}
-        onScanAllExceptCloseFriends={() => onScan(true)}
+        onScanAllExceptCloseFriends={() => onScan("allExceptCloseFriends")}
+        onScanFollowersToRemove={() => onScan("removeFollowers")}
         onLoadRequests={onLoadRequests}
       ></NotSearching>;
       break;
@@ -1091,7 +1110,7 @@ function App() {
       assertUnreachable(state);
   }
 
-  const showScanWarning = state.status === "scanning" && state.results.length === 0;
+  const showScanWarning = state.status === "scanning" && Boolean(state.isScanningActive) && state.results.length === 0;
 
   return (
     <main id="main" role="main" className={`iu ${showScanWarning ? "has-scan-warning" : ""}`}>

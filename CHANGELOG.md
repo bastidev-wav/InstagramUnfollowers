@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.0] - 2026-12-30
+
+### Added
+- **Followers I Don't Follow:** Finds the people who follow you and you don't follow, and removes the ones you select.
+- **Everyone Except Close Friends:** Unfollows everyone but your close friends, which are detected during the scan and tagged "CF".
+- **Queue Controls:** Pause and Stop buttons in the unfollow queue.
+
+### Fixed
+- **Pasted usernames did not protect anyone:** the whitelist now matches by username as well as by id.
+- **Whitelisted accounts could still be unfollowed:** they leave the selection, and the queue checks the whitelist again before every account.
+- **The queue went on after switching Instagram account:** it now stops.
+- **One whitelist was shared by all accounts:** each Instagram account has its own, starting from a copy of the old one.
+- **Searching or filtering from a later page showed no results:** the list goes back to page 1.
+- **A pause pressed after a scan froze the next one:** every scan starts unpaused.
+- **Saved scans were misleading:** they show their date, stay locked when incomplete and drop accounts already unfollowed.
+- **An empty page from Instagram ended the list early:** the scan goes on while Instagram announces more.
+- **A failed scan could look finished:** it is now marked as incomplete, and unfollowing stays locked.
+- **Export, Import and Clear closed the settings:** they no longer do.
+- **Pending requests CSV:** protected against spreadsheet formulas and saved as UTF-8 for Excel.
+- **Long waits read "5m seconds":** they show the real number of seconds.
+
 ## [1.2.0] - 2026-04-04
 
 ### Added
@@ -55,6 +76,27 @@ All notable changes to this project will be documented in this file.
 # Historial de Cambios (Spanish)
 
 Todos los cambios notables en este proyecto serán documentados en este archivo.
+
+## [1.3.0] - 2026-12-30
+
+### Añadido
+- **Seguidores que no sigo:** Encuentra a quienes te siguen y tú no sigues, y elimina a los que selecciones.
+- **Todos menos mejores amigos (CF):** Deja de seguir a todos excepto a tus mejores amigos, que se detectan durante el escaneo y llevan la etiqueta "CF".
+- **Control de la cola:** Botones de Pausar y Detener al dejar de seguir.
+
+### Solucionado
+- **Los nombres pegados no protegían a nadie:** la lista blanca ahora compara por nombre de usuario además de por ID.
+- **Se podía dejar de seguir a cuentas protegidas:** salen de la selección y la cola vuelve a mirar la lista blanca antes de cada cuenta.
+- **La cola seguía al cambiar de cuenta de Instagram:** ahora se detiene.
+- **Todas las cuentas compartían una lista blanca:** cada cuenta de Instagram tiene la suya, que empieza con una copia de la anterior.
+- **Buscar o filtrar desde una página avanzada no mostraba resultados:** la lista vuelve a la página 1.
+- **Pausar tras un escaneo congelaba el siguiente:** cada escaneo empieza sin pausa.
+- **Los escaneos guardados confundían:** muestran su fecha, siguen bloqueados si están incompletos y quitan las cuentas que ya dejaste de seguir.
+- **Una página vacía de Instagram cortaba la lista:** el escaneo continúa mientras Instagram anuncie más.
+- **Un escaneo fallido podía parecer terminado:** ahora se marca como incompleto y no deja actuar.
+- **Exportar, Importar y Limpiar cerraban los ajustes:** ya no.
+- **CSV de solicitudes pendientes:** protegido contra fórmulas y guardado en UTF-8 para Excel.
+- **Las esperas largas decían "5m segundos":** muestran los segundos reales.
 
 ## [1.2.0] - 2026-04-04
 

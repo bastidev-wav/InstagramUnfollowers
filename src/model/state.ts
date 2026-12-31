@@ -22,6 +22,8 @@ type ScanningState = {
   readonly viewerId: string | null;
   // "Everyone except close friends": results hold the whole following list, followers included.
   readonly allExceptCloseFriends?: boolean;
+  // "Followers I don't follow": results hold followers, and the queue removes them as followers.
+  readonly removeFollowers?: boolean;
 };
 
 type UnfollowingState = {
@@ -34,6 +36,8 @@ type UnfollowingState = {
   readonly viewerId: string | null;
   // "Everyone except close friends": results hold the whole following list, followers included.
   readonly allExceptCloseFriends?: boolean;
+  // "Followers I don't follow": results hold followers, and the queue removes them as followers.
+  readonly removeFollowers?: boolean;
   // Why the queue stopped early (action block / cooldown, no csrftoken, another
   // account logged in, or the user pressed Stop), so the UI does not keep
   // claiming a run is in progress.

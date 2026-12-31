@@ -40,7 +40,7 @@ export const Unfollowing = (
     <section className="workspace-layout">
       <aside className="app-sidebar">
         <div className="panel-heading">
-          <span>{t(lang, "unfollowQueue")}</span>
+          <span>{t(lang, state.removeFollowers ? "fansQueue" : "unfollowQueue")}</span>
           <strong>{state.percentage}%</strong>
         </div>
         <menu className="flex column grow m-clear p-clear">
@@ -78,7 +78,7 @@ export const Unfollowing = (
       <article className="unfollow-log-container">
         {state.aborted && (
           <div className="fs-large p-medium clr-red" role="alert">
-            {t(lang, ABORT_MESSAGES[state.aborted])}
+            {t(lang, state.removeFollowers && state.aborted === "stopped" ? "fansStopped" : ABORT_MESSAGES[state.aborted])}
           </div>
         )}
         {state.unfollowLog.length === state.selectedResults.length && (
@@ -97,7 +97,7 @@ export const Unfollowing = (
               </div>
             ) : entry.unfollowedSuccessfully ? (
               <div className="p-medium" key={entry.user.id}>
-                {t(lang, "unfollowed")}
+                {t(lang, state.removeFollowers ? "fansRemoved" : "unfollowed")}
                 <a
                   className="clr-inherit"
                   target="_blank"
@@ -112,7 +112,7 @@ export const Unfollowing = (
               </div>
             ) : (
               <div className="p-medium clr-red" key={entry.user.id}>
-                {t(lang, "failedToUnfollow")} {entry.user.username} [{index + 1}/
+                {t(lang, state.removeFollowers ? "fansFailed" : "failedToUnfollow")} {entry.user.username} [{index + 1}/
                 {state.selectedResults.length}]
               </div>
             ),

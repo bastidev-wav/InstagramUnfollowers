@@ -157,9 +157,8 @@ export function getUsersForDisplay(
     if (!filter.showVerified && result.is_verified) {
       continue;
     }
-    // Scans only keep accounts that don't follow back; this also hides
-    // mutuals stored by older cached scans.
-    if (result.follows_viewer) {
+    // Scans never keep mutuals; this hides those stored by older cached scans.
+    if (result.follows_viewer && result.followed_by_viewer) {
       continue;
     }
     if (!filter.showWithOutProfilePicture && isWithoutProfilePicture(result)) {
@@ -353,14 +352,14 @@ export function findFriendshipStatus(node: any): any {
   return undefined;
 }
 
-// Searches the viewer's own following list for one account, the same way the
+// Searches one of the viewer's own lists for one account, the same way the
 // followers search in probe/issue.md works. Returns null if the lookup failed.
-export async function isStillFollowing(user: { readonly id: string; readonly username: string }): Promise<boolean | null> {
+export async function isStillInList(kind: FriendshipsListKind, user: { readonly id: string; readonly username: string }): Promise<boolean | null> {
   const viewerId = getCookie('ds_user_id');
   if (viewerId === null) {
     return null;
   }
-  const url = `https://www.instagram.com/api/v1/friendships/${viewerId}/following/?count=12&query=${encodeURIComponent(user.username)}&search_surface=follow_list_page`;
+  const url = `https://www.instagram.com/api/v1/friendships/${viewerId}/${kind}/?count=12&query=${encodeURIComponent(user.username)}&search_surface=follow_list_page`;
   try {
     const page = await fetchFriendshipsPageFromUrl(url);
     const target = user.username.toLowerCase();
@@ -369,7 +368,7 @@ export async function isStillFollowing(user: { readonly id: string; readonly use
       return ids.includes(user.id) || username === target;
     });
   } catch (e) {
-    console.warn(`Could not verify unfollow of ${user.username}:`, e);
+    console.warn(`Could not check the ${kind} list for ${user.username}:`, e);
     return null;
   }
 }
@@ -381,7 +380,26 @@ export async function isStillFollowing(user: { readonly id: string; readonly use
 // the viewer's following list no longer finds the account. A 2xx alone proves
 // nothing (Instagram answers unknown routes with a 200 HTML page).
 // Nothing is sent when `viewerId`, the account the scan belongs to, is no longer the logged-in one.
-export async function unfollowUser(
+export function unfollowUser(
+  user: { readonly id: string; readonly username: string },
+  csrftoken: string,
+  viewerId: string,
+): Promise<UnfollowResult> {
+  return endFriendship('destroy', user, csrftoken, viewerId);
+}
+
+// Makes an account stop following the viewer, like the Remove button in instagram.com's
+// own followers list (Dec 2026). Confirmed the same way as an unfollow.
+export function removeFollower(
+  user: { readonly id: string; readonly username: string },
+  csrftoken: string,
+  viewerId: string,
+): Promise<UnfollowResult> {
+  return endFriendship('remove_follower', user, csrftoken, viewerId);
+}
+
+async function endFriendship(
+  action: 'destroy' | 'remove_follower',
   user: { readonly id: string; readonly username: string },
   csrftoken: string,
   viewerId: string,
@@ -408,7 +426,7 @@ export async function unfollowUser(
     extra['X-Instagram-AJAX'] = tokens.revision;
   }
 
-  const res = await fetch(`https://www.instagram.com/api/v1/friendships/destroy/${user.id}/`, {
+  const res = await fetch(`https://www.instagram.com/api/v1/friendships/${action}/${user.id}/`, {
     headers: instagramApiHeaders(extra),
     method: 'POST',
     credentials: 'same-origin',
@@ -439,23 +457,26 @@ export async function unfollowUser(
   }
 
   const fs = findFriendshipStatus(data);
-  if (fs && (fs.following === true || fs.outgoing_request === true)) {
-    return { outcome: 'failed', detail: `Instagram answered but friendship_status still shows following: ${JSON.stringify(fs)}` };
+  const isUnfollow = action === 'destroy';
+  const relation = isUnfollow ? fs?.following : fs?.followed_by;
+  if (relation === true || (isUnfollow && fs?.outgoing_request === true)) {
+    return { outcome: 'failed', detail: `Instagram answered but friendship_status did not change: ${JSON.stringify(fs)}` };
   }
-  if (fs && fs.following === false) {
+  if (relation === false) {
     return { outcome: 'unfollowed', detail: 'confirmed' };
   }
 
-  const stillFollowing = await isStillFollowing(user);
+  const listKind: FriendshipsListKind = isUnfollow ? 'following' : 'followers';
+  const stillInList = await isStillInList(listKind, user);
   if (getCookie('ds_user_id') !== viewerId) {
     // That lookup read another account's list, so it confirms nothing.
-    return { outcome: 'accountChanged', detail: 'the account changed before the unfollow could be confirmed' };
+    return { outcome: 'accountChanged', detail: 'the account changed before the change could be confirmed' };
   }
-  if (stillFollowing === true) {
-    return { outcome: 'failed', detail: `Instagram answered but the account is still in your following list. Response: ${JSON.stringify(data).slice(0, 500)}` };
+  if (stillInList === true) {
+    return { outcome: 'failed', detail: `Instagram answered but the account is still in your ${listKind} list. Response: ${JSON.stringify(data).slice(0, 500)}` };
   }
-  if (stillFollowing === null) {
-    return { outcome: 'failed', detail: `Instagram answered but the unfollow could not be confirmed. Response: ${JSON.stringify(data).slice(0, 500)}` };
+  if (stillInList === null) {
+    return { outcome: 'failed', detail: `Instagram answered but the change could not be confirmed. Response: ${JSON.stringify(data).slice(0, 500)}` };
   }
   return { outcome: 'unfollowed', detail: 'confirmed' };
 }
@@ -527,11 +548,11 @@ async function fetchFriendshipsPageFromUrl(url: string): Promise<FriendshipsPage
 }
 
 /**
- * Which of these accounts are in the viewer's close friends list, asked with
- * the read-only friendships/show_many call. Throws unless Instagram answers for
- * every single account: a missing answer must never read as "not a close friend".
+ * The viewer's relationship with each account, asked with the read-only
+ * friendships/show_many call. Throws unless Instagram fills `field` in for every
+ * single account: a missing answer must never read as a "no".
  */
-export async function fetchCloseFriendIds(userIds: readonly string[]): Promise<ReadonlySet<string>> {
+async function fetchFriendshipStatuses(userIds: readonly string[], field: 'is_bestie' | 'following'): Promise<Readonly<Record<string, any>>> {
   const body = new URLSearchParams({ user_ids: userIds.join(',') });
   const tokens = await getWebSessionTokens();
   if (tokens !== null) {
@@ -544,17 +565,24 @@ export async function fetchCloseFriendIds(userIds: readonly string[]): Promise<R
     body: body.toString(),
   });
   const statuses = data?.friendship_statuses;
-  const closeFriends = new Set<string>();
   for (const id of userIds) {
-    const isCloseFriend = statuses?.[id]?.is_bestie;
-    if (typeof isCloseFriend !== 'boolean') {
-      throw new InstagramApiError(200, `Instagram did not say whether ${id} is a close friend`);
-    }
-    if (isCloseFriend) {
-      closeFriends.add(id);
+    if (typeof statuses?.[id]?.[field] !== 'boolean') {
+      throw new InstagramApiError(200, `Instagram did not report "${field}" for ${id}`);
     }
   }
-  return closeFriends;
+  return statuses;
+}
+
+/** Which of these accounts are in the viewer's close friends list. */
+export async function fetchCloseFriendIds(userIds: readonly string[]): Promise<ReadonlySet<string>> {
+  const statuses = await fetchFriendshipStatuses(userIds, 'is_bestie');
+  return new Set(userIds.filter(id => statuses[id].is_bestie === true));
+}
+
+/** Which of these accounts the viewer does not follow. A follow request still pending counts as following. */
+export async function fetchNotFollowedIds(userIds: readonly string[]): Promise<ReadonlySet<string>> {
+  const statuses = await fetchFriendshipStatuses(userIds, 'following');
+  return new Set(userIds.filter(id => statuses[id].following === false && statuses[id].outgoing_request !== true));
 }
 
 async function fetchApiJson(url: string, init: RequestInit): Promise<any> {

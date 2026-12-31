@@ -15,6 +15,7 @@ interface NotSearchingProps {
   onPasteCloseFriends: (text: string) => void;
   onLoadCloseFriends: (text: string, fileName: string) => void;
   onScanAllExceptCloseFriends: () => void;
+  onScanFollowersToRemove: () => void;
   onLoadRequests?: (requests: readonly CancelRequest[]) => void;
 }
 
@@ -27,6 +28,7 @@ export const NotSearching = ({
   onPasteCloseFriends,
   onLoadCloseFriends,
   onScanAllExceptCloseFriends,
+  onScanFollowersToRemove,
   onLoadRequests,
 }: NotSearchingProps) => (
   <section className="launch-screen">
@@ -49,6 +51,9 @@ export const NotSearching = ({
         )}
         <button type="button" className="load-cached-scan" title={t(lang, "cfScanHint")} onClick={onScanAllExceptCloseFriends}>
           {t(lang, "cfScan")}
+        </button>
+        <button type="button" className="load-cached-scan" title={t(lang, "fansScanHint")} onClick={onScanFollowersToRemove}>
+          {t(lang, "fansScan")}
         </button>
         {askForCloseFriends && (
           <CloseFriendsFallback lang={lang} onLoadFile={onLoadCloseFriends} onPaste={onPasteCloseFriends} />

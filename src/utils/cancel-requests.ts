@@ -2,7 +2,7 @@
 import { CANCEL_WHITELIST_STORAGE_KEY } from "../constants/constants";
 import { Language, t } from "./i18n";
 import { accountKeySuffix, readAccountList } from "./whitelist-manager";
-import { csvCell, downloadBlob, findFriendshipStatus, getCookie, getWebSessionTokens, instagramApiHeaders, isStillFollowing, jazoest, rememberWwwClaim } from "./utils";
+import { csvCell, downloadBlob, findFriendshipStatus, getCookie, getWebSessionTokens, instagramApiHeaders, isStillInList, jazoest, rememberWwwClaim } from "./utils";
 
 // Each entry of pending_follow_requests.json (Instagram data export): the username sits in
 // label_values. The real id is resolved at scan time from the profile page.
@@ -471,7 +471,7 @@ export async function cancelFollowRequest(
     let confirmed = shown !== null && typeof shown === "object" && shown.relationship === "resolved";
     if (shown === null && relationship === "following") {
       // An accepted follow was in the following list, so its absence does confirm the unfollow.
-      confirmed = (await isStillFollowing({ id: userId, username })) === false;
+      confirmed = (await isStillInList('following', { id: userId, username })) === false;
     }
     // Those answers describe the logged-in account: useless if it changed meanwhile.
     return isViewer(viewerId) ? confirmed : "AUTH";

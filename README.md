@@ -51,6 +51,14 @@ A nifty tool that lets you see who doesn't follow you back on Instagram.
 
 If Instagram does not say who your close friends are, the start screen asks for their usernames, or for `close_friends.json` from your Instagram data export.
 
+## 🧹 Remove Followers You Don't Follow
+
+1. Click **"Followers I don't follow"**. The scan lists the people who follow you and you don't follow; accounts you have asked to follow are left out
+2. Whitelist anyone you want to keep by clicking their profile image
+3. Select who to remove and confirm. A copy of the list is downloaded first
+
+Removed people stop following you. This cannot be undone from the tool: they would have to follow you again.
+
 ## 📱 Mobile Usage
 
 For Android users who want to use it on mobile:
@@ -61,6 +69,8 @@ For Android users who want to use it on mobile:
 ## ✨ Features
 
 - 🔍 **Scan & Detect**: Accurately identifies users who don't follow you back.
+- 🧹 **Remove Followers**: Lists the people who follow you and you don't follow, and removes the ones you select.
+- ⏯️ **Queue Controls**: Pause or stop the queue at any time.
 - ⚡ **Live Progressive Streaming**: Accounts stream dynamically onto your screen as each batch arrives, eliminating blank waiting screens on large accounts.
 - ⚡ **Instant Local Cache (0ms load)**: Re-open and review previously completed audits instantly without re-scraping from scratch.
 - 🌐 **Trilingual (EN / ES / TR)**: Native English, Spanish and Turkish support with instant switching.

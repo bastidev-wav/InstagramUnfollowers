@@ -66,6 +66,7 @@ export const Searching = ({
   const missingText = missingCloseFriends.length > 0
     ? t(lang, "cfMissing", missingCloseFriends.length, missingCloseFriends.map(name => `@${name}`).join(", "))
     : "";
+  const partialScanKey = state.removeFollowers ? "fansPartialScan" : "unfollowDisabledPartialScan";
   const maxPage = getMaxPage(usersForDisplay);
   const currentPage = Math.min(state.page, maxPage);
   let currentLetter = "";
@@ -211,8 +212,8 @@ export const Searching = ({
               <h4>{t(lang, "scanSummary")}</h4>
               <div className="summary-grid">
                 <div className="summary-item">
-                  <span>{t(lang, state.allExceptCloseFriends ? "following" : "nonFollowers")}</span>
-                  <strong>{state.results.filter(u => !u.follows_viewer).length}</strong>
+                  <span>{t(lang, state.allExceptCloseFriends ? "following" : state.removeFollowers ? "fansNotFollowed" : "nonFollowers")}</span>
+                  <strong>{state.results.filter(u => !(u.follows_viewer && u.followed_by_viewer)).length}</strong>
                 </div>
                 <div className="summary-item">
                   <span>{t(lang, "verified")}</span>
@@ -274,22 +275,28 @@ export const Searching = ({
             state.isScanningActive
               ? t(lang, "scanInProgressWait")
               : state.scanIncomplete
-              ? t(lang, "unfollowDisabledPartialScan")
+              ? t(lang, partialScanKey)
               : undefined
           }
           onClick={() => {
             if (state.scanIncomplete) {
-              alert(t(lang, "unfollowDisabledPartialScan"));
+              alert(t(lang, partialScanKey));
               return;
             }
-            if (state.allExceptCloseFriends) {
+            const today = new Date().toISOString().split("T")[0];
+            const duration = formatDuration(
+              estimateQueueMs(unfollowableCount, timings.timeBetweenUnfollows, timings.timeToWaitAfterFiveUnfollows),
+            );
+            if (state.removeFollowers) {
+              if (!confirm(t(lang, "fansConfirm", unfollowableCount, duration))) {
+                return;
+              }
+              exportToJSON(state.results, `instagram_followers_not_followed_${today}.json`);
+            } else if (state.allExceptCloseFriends) {
               if (getCloseFriends(state.whitelistedResults).length === 0) {
                 alert(t(lang, "cfRequired"));
                 return;
               }
-              const duration = formatDuration(
-                estimateQueueMs(unfollowableCount, timings.timeBetweenUnfollows, timings.timeToWaitAfterFiveUnfollows),
-              );
               const message = [
                 t(lang, "cfConfirm", unfollowableCount, protectedCount),
                 missingText,
@@ -298,7 +305,7 @@ export const Searching = ({
               if (!confirm(message)) {
                 return;
               }
-              exportToJSON(state.results, `instagram_following_${new Date().toISOString().split("T")[0]}.json`);
+              exportToJSON(state.results, `instagram_following_${today}.json`);
             } else if (!confirm(t(lang, "unfollowConfirm"))) {
               return;
             }
@@ -327,13 +334,13 @@ export const Searching = ({
             });
           }}
         >
-          {t(lang, "unfollowCount", unfollowableCount)}
+          {t(lang, state.removeFollowers ? "fansRemoveCount" : "unfollowCount", unfollowableCount)}
         </button>
       </aside>
       <article className="results-container">
         {state.scanIncomplete && (
           <div className="scan-warning-banner scan-incomplete-banner" role="alert">
-            <span>{t(lang, "partialScanWarning")}</span>
+            <span>{t(lang, state.removeFollowers ? "fansPartialScan" : "partialScanWarning")}</span>
           </div>
         )}
         {state.allExceptCloseFriends && !state.isScanningActive && !state.scanIncomplete && (
@@ -341,6 +348,15 @@ export const Searching = ({
             <span>
               {t(lang, "cfBanner", state.results.length, protectedCount, state.results.length - protectedCount)}
               {missingText && <><br />{missingText}</>}
+            </span>
+          </div>
+        )}
+        {state.removeFollowers && !state.isScanningActive && !state.scanIncomplete && (
+          <div className="scan-warning-banner scan-incomplete-banner" role="status">
+            <span>
+              {state.results.length === 0
+                ? t(lang, "fansNone", state.totalScanned ?? 0)
+                : t(lang, "fansBanner", state.results.length, protectedCount)}
             </span>
           </div>
         )}
